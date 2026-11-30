@@ -52,7 +52,7 @@ App yêu cầu tuyến đúng chế độ, kết nối kính, GPS đủ mới/ch
 
 Pi mẫu trả lỗi nếu chưa bật `SECONDSIGHT_VOICE=1` hoặc thiếu `espeak-ng`. Pi thật phải triển khai endpoint có xác thực và kiểm tra driver âm thanh thật. Thiếu API này sẽ chặn hành trình thật và hiện mã lỗi; chế độ mô phỏng nội bộ vẫn dùng được. Không có kiểm tra âm lượng phần cứng tự động: xác nhận nghe là bước nghiệm thu của người dùng.
 
-STM32 chưa sẵn sàng được thông báo là mất hỗ trợ xác nhận hướng rẽ; không giả vờ thay bằng la bàn điện thoại. Nếu GPS, telemetry, camera, LiDAR, hướng hoặc tốc độ nhận diện suy giảm trong hành trình, app đọc phần hỗ trợ đang gián đoạn. Cảnh báo được gộp, đọc một lần cho mỗi lần phát sinh và chờ cảnh báo nguy hiểm kết thúc.
+Nếu GPS, telemetry, camera, LiDAR hoặc tốc độ nhận diện suy giảm trong hành trình, app đọc phần hỗ trợ đang gián đoạn. Cảnh báo được gộp, đọc một lần cho mỗi lần phát sinh và chờ cảnh báo nguy hiểm kết thúc.
 
 ## Âm thanh app–Pi
 

@@ -10,7 +10,7 @@ Bỏ tự hỏi lại điểm đến/lệnh sau im lặng hoặc quay lại app.
 
 Mã nguồn Flutter dùng chung Android/iOS, giao diện tiếng Việt. Điện thoại lấy GPS, tìm tuyến đi bộ và gửi chỉ dẫn; kính chịu trách nhiệm nhận thức môi trường, ưu tiên an toàn và phát âm thanh. Không có video streaming hoặc YOLO trên điện thoại.
 
-**Cập nhật 02/10/2026:** FLP lọc vị trí ≤20 m / ≤8 giây, Android dùng OkHttp WebSocket native, Pi có `STM32IMUReceiverThread`, lõi Mahony C và giao diện Flutter 3D/HUD. Có kiểm thử phần mềm; chưa nghiệm thu trên Android/Pi/STM32 thật. Xem [báo cáo kiểm tra](docs/VALIDATION.md).
+**Cập nhật 02/10/2026:** FLP lọc vị trí ≤20 m / ≤8 giây, Android dùng OkHttp WebSocket native và giao diện Flutter 3D/HUD. Có kiểm thử phần mềm; xem [báo cáo kiểm tra](docs/VALIDATION.md).
 
 ## 1. Chạy app
 
@@ -166,23 +166,15 @@ Trong Flutter, `geolocator_android` gọi FLP với `forceLocationManager:false`
 
 Phía Android dùng **OkHttp WebSocket** để truyền chỉ dẫn tới Raspberry Pi qua platform channel `secondsight/okhttp`. Bearer token ở header handshake; heartbeat và reconnect có backoff. Snapshot phiên và cấu hình tiếp tục qua REST có xác thực theo giao thức hiện hữu. iOS dùng WebSocket `dart:io`; browser chỉ xem giao diện/mô phỏng vì không đặt được Authorization header của WebSocket như app native.
 
-### STM32F411E-DISCO
-
-Đọc accelerometer, gyroscope và magnetometer trên bo; chạy Mahony (một lựa chọn trong Madgwick/Mahony) để tính quaternion, heading, pitch và roll; gửi sang Pi bằng UART hoặc USB Serial. Pi dùng `STM32IMUReceiverThread` để nhận hướng, kiểm tra calibration/freshness và so sánh `target_bearing` với `current_heading`.
-
-`firmware/stm32/mahony.c` là lõi fusion có kiểm thử, chưa phải firmware CubeIDE hoàn chỉnh. Hướng dẫn driver theo revision, hiệu chuẩn, hệ trục, declination và truyền serial nằm trong [firmware/stm32/README.md](firmware/stm32/README.md).
-
-Chạy Pi với biến môi trường `SECONDSIGHT_IMU_PORT=/dev/serial0` hoặc đường dẫn USB Serial. Nếu không đặt, receiver không khởi động và trạng thái IMU là chưa có dữ liệu; không giả vờ đã hiệu chuẩn. Telemetry camera/LiDAR của server này vẫn là mô phỏng và luôn có `demo:true`.
-
 ### Xử lý lỗi
 
-STM32 mất kết nối, dữ liệu quá 500 ms hoặc chưa hiệu chuẩn → không dùng heading để xác nhận hướng rẽ. Luồng cảnh báo vật cản bằng camera và cảm biến trên Pi độc lập và tiếp tục hoạt động khi các cảm biến đó còn hoạt động. App không dùng la bàn điện thoại thay heading đã hiệu chuẩn. Pi tự quyết định độ hợp lệ, không tin cờ `stm32_heading_valid` do điện thoại gửi.
+Luồng cảnh báo vật cản bằng camera và cảm biến trên Raspberry Pi hoạt động độc lập và liên tục.
 
 ### Giao diện
 
-Giữ Flutter để bảo toàn app Android/iOS. Bộ component dùng Material 3, `flutter_animate` và `vector_math`: quỹ đạo/khối hướng có phép chiếu 3D, bảng HUD, trạng thái IMU và kính mờ. Phông Be Vietnam Pro được đóng gói để đọc tiếng Việt offline. Tông đen mực / xanh ngọc, chi tiết chữ Nhật tiết chế; không nhúng React hoặc web view vào app. Khối 3D có nút dừng và tôn trọng giảm chuyển động của hệ điều hành. Trạng thái STANDBY không biểu diễn một hướng đo thật.
+Giữ Flutter để bảo toàn app Android/iOS. Bộ component dùng Material 3, `flutter_animate` và `vector_math`: quỹ đạo/khối hướng có phép chiếu 3D, bảng HUD và kính mờ. Phông Be Vietnam Pro được đóng gói để đọc tiếng Việt offline. Tông đen mực / xanh ngọc, chi tiết chữ Nhật tiết chế; không nhúng React hoặc web view vào app. Khối 3D có nút dừng và tôn trọng giảm chuyển động của hệ điều hành. Trạng thái STANDBY không biểu diễn một hướng đo thật.
 
-Nguồn kỹ thuật: [FLP Priority](https://developers.google.com/android/reference/com/google/android/gms/location/Priority), [OkHttp WebSockets](https://square.github.io/okhttp/), [BSP STM32F411E-Discovery](https://github.com/STMicroelectronics/32f411ediscovery-bsp).
+Nguồn kỹ thuật: [FLP Priority](https://developers.google.com/android/reference/com/google/android/gms/location/Priority), [OkHttp WebSockets](https://square.github.io/okhttp/).
 
 
 ## Aurelia — nhập điểm đến bằng giọng nói

@@ -10,18 +10,16 @@ import secrets
 import shutil
 import time
 from aiohttp import web, WSMsgType
-from stm32_imu import STM32IMUReceiverThread
 
 
 class DecisionManager:
     """Pi speaks hazards and safety status only; the phone speaks turn guidance.
 
-    Navigation frames are still validated and expire independently (TTL) and are
-    used for STM32 turn confirmation, but are never read aloud here, so the two
-    devices cannot both announce the same turn.
+    Navigation frames are still validated and expire independently (TTL), but
+    are never read aloud here, so the two devices cannot both announce the same
+    turn.
     """
-    def __init__(self, voice=False, imu=None):
-        self.imu = imu
+    def __init__(self, voice=False):
         self.turn_state = {"heading_valid": False, "turn_confirmed": False, "heading_error": None}
         self.voice = voice
         self.process = None
@@ -77,11 +75,6 @@ class DecisionManager:
 
     async def instruction(self, msg):
         self.turn_state = {"heading_valid": False, "turn_confirmed": False, "heading_error": None}
-        if self.imu and msg.get('gps_valid') and msg.get('action') != 'hold':
-            self.turn_state = self.imu.compare(msg.get('target_bearing'))
-            self.turn_state['turn_confirmed'] = (self.turn_state['turn_confirmed']
-                and msg.get('action') in {'turn_left', 'turn_right', 'u_turn', 'roundabout'}
-                and 0 <= msg.get('distance_m', float('inf')) <= 12)
         if not msg.get('gps_valid') or msg.get('action') == 'hold':
             self.navigation_until = 0
             # Never silence a hazard because navigation has become invalid.
@@ -100,14 +93,13 @@ class DecisionManager:
 
 
 class PiSimulator:
-    def __init__(self, token, voice=False, imu=None):
+    def __init__(self, token, voice=False):
         self.token = token
         self.peers = set()
         self.state = {'state': 'idle', 'revision': -1, 'session_id': None}
         self.seq = -1
         self.settings = {}
-        self.imu = imu
-        self.decision = DecisionManager(voice, imu)
+        self.decision = DecisionManager(voice)
         self.task = None
         self.last_ping = time.monotonic()
         self.hazard_seq = 0
@@ -168,10 +160,7 @@ class PiSimulator:
         while True:
             await self.broadcast({'type': 'device_status', 'demo': True,
                 'yolo_fps': 18.4, 'cpu_temp': 62.0, 'battery_percent': 76,
-                'camera_ok': True, 'lidar_ok': True,
-                'stm32_source': 'serial' if self.imu else 'unavailable',
-                **(self.imu.snapshot() if self.imu else {
-                    'stm32_ok': False, 'stm32_calibrated': False, 'stm32_heading': None})})
+                'camera_ok': True, 'lidar_ok': True})
             await self.decision.watchdog()
             if time.monotonic() - self.last_ping > 6:
                 for ws in list(self.peers):
@@ -349,10 +338,10 @@ def valid_instruction(j):
 
 SIM_KEY = web.AppKey('sim', PiSimulator)
 
-def create_app(token, voice=False, imu=None):
+def create_app(token, voice=False):
     if len(token) < 24:
         raise ValueError('Use a random pairing token of at least 24 characters')
-    sim = PiSimulator(token, voice, imu)
+    sim = PiSimulator(token, voice)
 
     @web.middleware
     async def auth(request, handler):
@@ -375,13 +364,8 @@ def create_app(token, voice=False, imu=None):
     app.router.add_get('/device/status', status)
 
     async def start(_):
-        if sim.imu:
-            sim.imu.start()
         sim.task = asyncio.create_task(sim.telemetry())
     async def stop(_):
-        if sim.imu:
-            sim.imu.stop()
-            await asyncio.to_thread(sim.imu.join, 2)
         sim.task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await sim.task
@@ -398,9 +382,7 @@ def create_app(token, voice=False, imu=None):
 
 if __name__ == '__main__':
     token = os.environ.get('SECONDSIGHT_TOKEN', '')
-    port = os.environ.get('SECONDSIGHT_IMU_PORT')
-    imu = STM32IMUReceiverThread(port) if port else None
-    app = create_app(token, os.environ.get('SECONDSIGHT_VOICE') == '1', imu)
+    app = create_app(token, os.environ.get('SECONDSIGHT_VOICE') == '1')
     print('SIMULATOR ONLY. HTTP LAN: use a private hotspot. Production requires TLS.')
     web.run_app(app, host=os.environ.get('SECONDSIGHT_HOST', '0.0.0.0'), port=8765,
                 access_log=None)  # never print credentials or URLs in access logs

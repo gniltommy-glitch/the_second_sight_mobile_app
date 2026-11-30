@@ -227,19 +227,6 @@ class AppState extends ChangeNotifier {
   /// Target bearing computed by Haversine to the next maneuver waypoint.
   double targetBearing = 0;
 
-  /// Fused heading from STM32F411E-DISCO (Madgwick/Mahony), degrees 0-360.
-  /// Received in [device_status] messages from Pi's STM32IMUReceiverThread.
-  double stm32Heading = 0;
-
-  /// True when STM32 is connected AND its calibration flag is set.
-  bool get stm32Ready =>
-      connected &&
-      statusFresh &&
-      status['stm32_ok'] == true &&
-      status['stm32_calibrated'] == true &&
-      status['stm32_heading'] is num &&
-      (status['stm32_heading'] as num).isFinite;
-
   LatLng? location;
   Place? destination;
   WalkRoute? route;
@@ -493,43 +480,15 @@ class AppState extends ChangeNotifier {
   void handlePiMessage(Map<String, dynamic> j) {
     if (j['type'] == 'device_status') {
       j = Map<String, dynamic>.from(j);
-      for (final key in ['stm32_heading', 'stm32_pitch', 'stm32_roll']) {
-        final value = j[key];
-        final valid =
-            value is num &&
-            value.isFinite &&
-            (key == 'stm32_heading'
-                ? value >= 0 && value < 360
-                : value.abs() <= 180);
-        if (!valid) {
-          j[key] = null;
-          j['stm32_calibrated'] = false;
-        }
-      }
       final old = status;
       status = j;
       statusAt = DateTime.now();
 
-      // Check sensor faults: camera, LiDAR, STM32 IMU.
-      for (final sensor in ['camera_ok', 'lidar_ok', 'stm32_ok']) {
+      // Check sensor faults: camera and distance sensor on Pi.
+      for (final sensor in ['camera_ok', 'lidar_ok']) {
         if (j[sensor] == false && old[sensor] != false) {
           log('sensor_fault', '$sensor: mất tín hiệu');
         }
-      }
-
-      // STM32 calibration lost — warn once.
-      if (j['stm32_ok'] == true &&
-          j['stm32_calibrated'] == false &&
-          old['stm32_calibrated'] != false) {
-        log(
-          'stm32_uncal',
-          'STM32 chưa hiệu chuẩn — xác nhận hướng rẽ tạm dừng.',
-        );
-      }
-
-      // Extract STM32 fused heading from Pi's STM32IMUReceiverThread.
-      if (j['stm32_heading'] is num) {
-        stm32Heading = (j['stm32_heading'] as num).toDouble();
       }
 
       if (j['yolo_fps'] is num &&
@@ -537,11 +496,10 @@ class AppState extends ChangeNotifier {
           (old['yolo_fps'] is! num || (old['yolo_fps'] as num) >= 10)) {
         log('low_fps', 'FPS nhận diện dưới 10');
       }
-    } else if (j['type'] == 'obstacle_avoid' ||
-        j['type'] == 'local_obstacle') {
+    } else if (j['type'] == 'obstacle_avoid' || j['type'] == 'local_obstacle') {
       // Cấp độ 1: Vật cản nhỏ / điểm mù cục bộ trên vỉa hè -> chỉ né vài bước, KHÔNG gọi GraphHopper
-      final direction =
-          (j['avoid_direction'] ?? j['direction'] ?? 'left').toString();
+      final direction = (j['avoid_direction'] ?? j['direction'] ?? 'left')
+          .toString();
       final dist = (j['distance_m'] as num?)?.toDouble();
       final msg = (j['message'] as String?)?.trim();
       _handleLocalObstacleAvoidance(
@@ -549,8 +507,7 @@ class AppState extends ChangeNotifier {
         distanceM: dist,
         message: msg,
       );
-    } else if (j['type'] == 'path_blocked' ||
-        j['type'] == 'blocked_path') {
+    } else if (j['type'] == 'path_blocked' || j['type'] == 'blocked_path') {
       // Cấp độ 2: Bị chặn hoàn toàn lối đi (rào chắn/công trình/đường cụt) -> gọi GraphHopper reroute
       final reason = (j['reason'] ?? 'barrier').toString();
       final msg = (j['message'] as String?)?.trim();
@@ -583,8 +540,8 @@ class AppState extends ChangeNotifier {
 
       if (isLocalAvoidance) {
         _handleLocalObstacleAvoidance(
-          direction:
-              (j['avoid_direction'] ?? j['direction'] ?? 'left').toString(),
+          direction: (j['avoid_direction'] ?? j['direction'] ?? 'left')
+              .toString(),
           distanceM: (j['distance_m'] as num?)?.toDouble(),
           message: hazard,
           fromHazard: true,
@@ -593,8 +550,7 @@ class AppState extends ChangeNotifier {
         _rerouteForBlockedPath(
           reason: hClass.isNotEmpty ? hClass : 'barrier',
           message: hazard,
-          avoidDirection:
-              (j['avoid_direction'] ?? j['direction']) as String?,
+          avoidDirection: (j['avoid_direction'] ?? j['direction']) as String?,
           fromHazard: true,
         );
       }
@@ -812,7 +768,6 @@ class AppState extends ChangeNotifier {
       if (connected && !statusFresh && !demo) 'status': 'Dữ liệu kính quá cũ. Chưa thể xác nhận camera và LiDAR còn hoạt động.',
       if (statusFresh && status['camera_ok'] != true) 'camera': 'Camera chưa hoạt động. Nhận diện vật cản bằng camera đang gián đoạn.',
       if (statusFresh && status['lidar_ok'] != true) 'lidar': 'LiDAR chưa hoạt động. Hỗ trợ đo khoảng cách vật cản đang gián đoạn.',
-      if (statusFresh && !stm32Ready) 'imu': 'Cảm biến hướng chưa sẵn sàng. Xác nhận hướng rẽ trên kính đang gián đoạn.',
       if (statusFresh &&
           status['yolo_fps'] is num &&
           (status['yolo_fps'] as num) < 10)
@@ -883,11 +838,6 @@ class AppState extends ChangeNotifier {
         !speechReady) {
       throw Exception(
         'Thiết bị hoặc GPS vừa gián đoạn. Kiểm tra lại trước khi bắt đầu.',
-      );
-    }
-    if (!stm32Ready) {
-      await say(
-        'Cảm biến hướng chưa sẵn sàng. Xác nhận hướng rẽ trên kính tạm dừng.',
       );
     }
   }
@@ -1418,8 +1368,8 @@ class AppState extends ChangeNotifier {
     final dirText = direction == 'left'
         ? 'bên trái'
         : direction == 'right'
-            ? 'bên phải'
-            : 'chính giữa';
+        ? 'bên phải'
+        : 'chính giữa';
     final distanceText = (distanceM != null && distanceM > 0)
         ? ' cách khoảng ${distanceM.toStringAsFixed(1).replaceAll('.', ' phẩy ')} mét'
         : '';
@@ -1453,12 +1403,12 @@ class AppState extends ChangeNotifier {
     final prompt = (message != null && message.trim().isNotEmpty)
         ? message.trim()
         : (reason == 'dead_end'
-            ? 'Phía trước là đường cụt. Lối đi bị chặn hoàn toàn, đang tìm tuyến đường mới.'
-            : reason == 'construction' || reason == 'barrier'
-                ? 'Phía trước có rào chắn hoặc công trình thi công chắn lối. Đang tự động tìm tuyến đường vòng.'
-                : reason == 'no_sidewalk'
-                    ? 'Phía trước không có lối đi bộ. Đang tìm tuyến đường mới.'
-                    : 'Lối đi phía trước bị chặn hoàn toàn. Đang tự động chuyển hướng và tìm lộ trình mới.');
+              ? 'Phía trước là đường cụt. Lối đi bị chặn hoàn toàn, đang tìm tuyến đường mới.'
+              : reason == 'construction' || reason == 'barrier'
+              ? 'Phía trước có rào chắn hoặc công trình thi công chắn lối. Đang tự động tìm tuyến đường vòng.'
+              : reason == 'no_sidewalk'
+              ? 'Phía trước không có lối đi bộ. Đang tìm tuyến đường mới.'
+              : 'Lối đi phía trước bị chặn hoàn toàn. Đang tự động chuyển hướng và tìm lộ trình mới.');
 
     pathBlockedMessage = prompt;
     pathBlockedReason = reason;
@@ -1548,8 +1498,8 @@ class AppState extends ChangeNotifier {
       final directionText = avoidDirection == 'left'
           ? 'bên trái'
           : avoidDirection == 'right'
-              ? 'bên phải'
-              : avoidDirection;
+          ? 'bên phải'
+          : avoidDirection;
       final successMsg = directionText != null && directionText.isNotEmpty
           ? 'Đã chuyển hướng sang $directionText và tạo lộ trình mới. Hãy tiếp tục đi theo chỉ dẫn.'
           : 'Đã tự động chuyển hướng và tạo lộ trình mới. Hãy tiếp tục đi theo chỉ dẫn.';
@@ -1747,14 +1697,8 @@ class AppState extends ChangeNotifier {
         'battery_percent': 76,
         'camera_ok': true,
         'lidar_ok': true,
-        'stm32_ok': true,
-        'stm32_calibrated': true,
-        'stm32_heading': 87.5,
-        'stm32_pitch': -2.1,
-        'stm32_roll': 0.8,
         'demo': true,
       };
-      stm32Heading = 87.5;
       statusAt = DateTime.now();
       fixAt = DateTime.now();
       if (active && route != null) {
@@ -1802,13 +1746,8 @@ class AppState extends ChangeNotifier {
         'distance_m': progress!.distanceToStep.round(),
         'step_index': progress!.step,
         'position': xy(location!),
-        // STM32F411E-DISCO heading comparison on Pi (STM32IMUReceiverThread).
-        // Pi reads current_heading from STM32 and compares with target_bearing
-        // to confirm the user has turned. If stm32_ready is false, Pi skips
-        // heading confirmation but continues all obstacle warnings.
         'target_bearing': double.parse(targetBearing.toStringAsFixed(1)),
         'gps_bearing': double.parse(gpsBearing.toStringAsFixed(1)),
-        'stm32_heading_valid': stm32Ready,
         'current_speed_ms': double.parse(speed.toStringAsFixed(2)),
         'accuracy_m': accuracy.round(),
         'gps_timestamp': fixAt?.toUtc().toIso8601String(),
@@ -1852,10 +1791,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Mô phỏng Cấp độ 1: Vật cản nhỏ / điểm mù trên vỉa hè -> chỉ né cục bộ vài bước, KHÔNG gọi GraphHopper
-  void demoObstacleAvoid({
-    String direction = 'left',
-    double distanceM = 2.0,
-  }) {
+  void demoObstacleAvoid({String direction = 'left', double distanceM = 2.0}) {
     if (!demo) return;
     handlePiMessage({
       'type': 'obstacle_avoid',
@@ -2324,7 +2260,9 @@ class AppState extends ChangeNotifier {
     return {
       ...snapshot,
       'state': relayState,
-      'accuracy_m': accuracy.isFinite ? double.parse(accuracy.toStringAsFixed(1)) : null,
+      'accuracy_m': accuracy.isFinite
+          ? double.parse(accuracy.toStringAsFixed(1))
+          : null,
     };
   }
 
@@ -2342,8 +2280,12 @@ class AppState extends ChangeNotifier {
         : rawQuestion.trim();
 
     if (demo) {
-      notice = 'MÔ PHỎNG: Đã chụp ảnh kính và gửi câu hỏi tới ứng dụng Người thân.';
-      log('caregiver_assist_demo', 'Mô phỏng gửi ảnh hỏi người thân: "$question"');
+      notice =
+          'MÔ PHỎNG: Đã chụp ảnh kính và gửi câu hỏi tới ứng dụng Người thân.';
+      log(
+        'caregiver_assist_demo',
+        'Mô phỏng gửi ảnh hỏi người thân: "$question"',
+      );
       notifyListeners();
       await say('Đã gửi ảnh mô phỏng cho người thân. Vui lòng chờ phản hồi.');
       return;
@@ -2398,11 +2340,14 @@ class AppState extends ChangeNotifier {
     bool silentTts = false,
   }) async {
     if (demo) {
-      notice = 'MÔ PHỎNG: Đã phát tín hiệu SOS kèm ảnh tới ứng dụng Người thân.';
+      notice =
+          'MÔ PHỎNG: Đã phát tín hiệu SOS kèm ảnh tới ứng dụng Người thân.';
       log('caregiver_sos_demo', message);
       notifyListeners();
       if (!silentTts) {
-        await say('Mô phỏng: Đã gửi cảnh báo khẩn cấp và ảnh hiện trường cho người thân.');
+        await say(
+          'Mô phỏng: Đã gửi cảnh báo khẩn cấp và ảnh hiện trường cho người thân.',
+        );
       }
       return;
     }
@@ -2445,7 +2390,9 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       log('caregiver_sos_error', 'Không gửi được SOS tới Caregiver Relay: $e');
       if (!silentTts) {
-        await say('Không kết nối được máy chủ người thân. Hãy gọi điện khẩn cấp.');
+        await say(
+          'Không kết nối được máy chủ người thân. Hãy gọi điện khẩn cấp.',
+        );
       }
     }
   }
@@ -2457,7 +2404,9 @@ class AppState extends ChangeNotifier {
       final replyText = (msg['reply_text'] as String?)?.trim() ?? '';
       if (replyText.isEmpty) return;
       final sender = (msg['sender_name'] as String?)?.trim();
-      final senderLabel = (sender == null || sender.isEmpty) ? 'Người thân' : sender;
+      final senderLabel = (sender == null || sender.isEmpty)
+          ? 'Người thân'
+          : sender;
       notice = '$senderLabel nhắn: "$replyText"';
       log('caregiver_reply', '$senderLabel: $replyText');
       notifyListeners();
@@ -2504,7 +2453,8 @@ class AppState extends ChangeNotifier {
     log('caregiver_dest_received', '$sender gợi ý điểm đến: ${place.label}');
 
     if (active || offRoute || journey == JourneyState.paused) {
-      notice = '$sender gợi ý đến $name (hãy dừng hành trình hiện tại nếu muốn đổi).';
+      notice =
+          '$sender gợi ý đến $name (hãy dừng hành trình hiện tại nếu muốn đổi).';
       notifyListeners();
       await say(
         '$sender vừa gửi gợi ý điểm đến $name, nhưng bạn đang trong hành trình. Hãy nói dừng dẫn đường nếu muốn đổi điểm đến.',
@@ -2522,7 +2472,10 @@ class AppState extends ChangeNotifier {
           'Bạn có muốn lập tuyến đi bộ đến đây không? Hãy nói có hoặc không.';
       final answer = await _askYesNo(prompt, place);
       if (answer != YesNo.yes) {
-        log('caregiver_dest_declined', 'Chưa xác nhận điểm đến từ người thân: $name');
+        log(
+          'caregiver_dest_declined',
+          'Chưa xác nhận điểm đến từ người thân: $name',
+        );
         await say('Đã bỏ qua gợi ý điểm đến từ $sender.');
         return;
       }

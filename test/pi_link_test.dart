@@ -21,7 +21,7 @@ void main() {
           if (j['type'] == 'probe' && !frame.isCompleted) frame.complete(j);
           if (j['type'] == 'ping') peer!.add('{"type":"pong"}');
         });
-        peer!.add('{"type":"device_status","stm32_ok":false}');
+        peer!.add('{"type":"device_status","camera_ok":false}');
       });
       final link = PiLink()
         ..endpoint = 'http://127.0.0.1:${server.port}'
@@ -41,7 +41,7 @@ void main() {
       expect(link.connected, isTrue);
       expect(await authorization.future, 'Bearer test-local-only-token');
       expect(
-        (await status.future.timeout(const Duration(seconds: 3)))['stm32_ok'],
+        (await status.future.timeout(const Duration(seconds: 3)))['camera_ok'],
         isFalse,
       );
       link.send({'type': 'probe', 'target_bearing': 90});

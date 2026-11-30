@@ -32,13 +32,9 @@ Các mục dưới đây là kế hoạch nghiệm thu, chưa phải kết quả
 
 Trước khi người dùng dựa vào kính để đi lại: nghiệm thu riêng phần cứng, sensor placement/calibration, vùng không quan sát được, độ trễ đầu cuối và cách phản ứng khi cảm biến hỏng. App không chứng thực độ an toàn của perception.
 
-## Kiểm tra bổ sung FLP / STM32 / 3D
+## Kiểm tra bổ sung FLP / 3D
 
 - Mẫu GPS đầu tiên >20 m, timestamp tương lai, cũ >8 giây hoặc trùng: không được nhận.
 - Dẫn đường/off-route: HIGH; pause/stop/arrive: BALANCED. Đo mức pin và khả năng lấy fix thật ở từng chế độ.
 - OkHttp: bearer handshake, sai token, reconnect, mất mạng khi handshake, app bị hủy, TLS certificate hợp lệ.
-- STM32: 359° → mục tiêu 1° cho sai lệch +2°; chưa hiệu chuẩn, lỗi serial hoặc quá 500 ms không xác nhận hướng.
-- Xác nhận hướng chỉ ở lệnh rẽ và cách điểm rẽ ≤12 m; target là hướng đoạn sau điểm rẽ, tham chiếu Bắc thật.
-- Giữ hazard camera/cảm biến đang phát khi rút STM32; không nhận xác nhận hướng từ cờ giả do app gửi.
-- Kiểm tra revision bo, calibration, trục lắp, declination và nhiễu từ thực tế. Nghiệm thu phần firmware HAL/driver riêng.
-- 3D: tắt chuyển động; bật giảm chuyển động hệ điều hành; chữ lớn; trạng thái standby/đã hiệu chuẩn/mô phỏng.
+- 3D: tắt chuyển động; bật giảm chuyển động hệ điều hành; chữ lớn; trạng thái standby/mô phỏng.

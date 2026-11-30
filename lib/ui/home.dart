@@ -1,6 +1,5 @@
 import 'widgets/consumer_components.dart';
 import 'widgets/accessibility_support_card.dart';
-import 'widgets/orientation_hud.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -869,8 +868,8 @@ class _HomeState extends State<Home>
               icon: s.localAvoidanceDirection == 'right'
                   ? Icons.turn_right_rounded
                   : s.localAvoidanceDirection == 'left'
-                      ? Icons.turn_left_rounded
-                      : Icons.directions_walk_rounded,
+                  ? Icons.turn_left_rounded
+                  : Icons.directions_walk_rounded,
             ),
           ),
         if (isBlocked && !isHazard)
@@ -1985,9 +1984,9 @@ class _CompassRow extends StatelessWidget {
         children: [
           CompassWidget(
             targetBearing: state.targetBearing,
-            deviceHeading: state.stm32Ready ? state.stm32Heading : 0,
+            deviceHeading: state.freshFix ? state.gpsBearing : 0,
             size: 100,
-            active: state.active && state.stm32Ready,
+            active: state.active && state.freshFix,
           ),
           const SizedBox(width: 16),
           Expanded(
@@ -2004,9 +2003,9 @@ class _CompassRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  state.stm32Ready
-                      ? 'Hướng kính: ${state.stm32Heading.round()}°'
-                      : 'Hướng kính: chưa hợp lệ',
+                  state.freshFix
+                      ? 'Hướng di chuyển GPS: ${state.gpsBearing.round()}°'
+                      : 'Hướng di chuyển GPS: chưa hợp lệ',
                   style: const TextStyle(fontSize: 12, color: kTextSub),
                 ),
                 const SizedBox(height: 8),
@@ -2205,10 +2204,6 @@ class _DevicePage extends StatelessWidget {
                   'LiDAR / cảm biến khoảng cách',
                   Icons.radar_outlined,
                 ),
-                'stm32_ok': (
-                  'STM32F411E-DISCO (IMU)',
-                  Icons.developer_board_rounded,
-                ),
               }.entries.map((e) {
                 final ok = good && s.status[e.key] == true;
                 final fault = good && s.status[e.key] == false;
@@ -2255,57 +2250,14 @@ class _DevicePage extends StatelessWidget {
                 );
               }),
 
-              // ── STM32 calibration row
-              if (good && s.status['stm32_ok'] == true) ...[
-                const Divider(height: 16),
-                Row(
-                  children: [
-                    Icon(
-                      s.stm32Ready
-                          ? Icons.verified_outlined
-                          : Icons.warning_amber,
-                      color: s.stm32Ready ? kAccent : kWarning,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        s.stm32Ready
-                            ? 'IMU đã hiệu chuẩn'
-                            : 'IMU chưa hiệu chuẩn — không xác nhận hướng rẽ',
-                        style: TextStyle(
-                          color: s.stm32Ready ? kAccent : kWarning,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-
               const Divider(height: 16),
               const Text(
                 'Ưu tiên trên kính: nguy hiểm → giao thông → chỉ đường → thông tin phụ. '
-                'STM32 mất kết nối hoặc chưa hiệu chuẩn: không xác nhận hướng rẽ. '
-                'Cảnh báo vật cản bằng camera và cảm biến vẫn tiếp tục trên Pi.',
+                'Cảnh báo vật cản bằng camera và cảm biến hoạt động trực tiếp trên Pi.',
                 style: TextStyle(fontSize: 11, color: kTextSub, height: 1.4),
               ),
             ],
           ),
-        ),
-
-        // ── STM32 heading card (visible when STM32 active)
-        const SizedBox(height: 12),
-        OrientationHud(
-          ready: s.stm32Ready,
-          demo: s.demo || s.status['demo'] == true,
-          heading: s.stm32Heading,
-          pitch: (s.status['stm32_pitch'] as num?)?.toDouble() ?? 0,
-          roll: (s.status['stm32_roll'] as num?)?.toDouble() ?? 0,
-          title: 'Không gian chuyển động',
-          subtitle: s.stm32Ready
-              ? 'Pitch ${v('stm32_pitch', '°')}  /  Roll ${v('stm32_roll', '°')}'
-              : 'Đang chờ STM32 kết nối và hiệu chuẩn.',
         ),
 
         if (s.demo) ...[
@@ -2322,10 +2274,8 @@ class _DevicePage extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => s.demoObstacleAvoid(
-                    direction: 'left',
-                    distanceM: 2.0,
-                  ),
+                  onPressed: () =>
+                      s.demoObstacleAvoid(direction: 'left', distanceM: 2.0),
                   icon: const Icon(Icons.turn_left_rounded),
                   label: const Text('Né vật cản (C1)'),
                 ),
