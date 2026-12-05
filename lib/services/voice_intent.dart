@@ -5,6 +5,9 @@ library;
 
 enum VoiceCommand {
   go,
+  startJourney,
+  pauseJourney,
+  resumeJourney,
   stop,
   where,
   repeat,
@@ -15,8 +18,36 @@ enum VoiceCommand {
   cancelEmergency,
   askCaregiver,
   sosCaregiver,
+  connectGlass,
+  glassStatus,
+  toggleDemo,
+  testAudio,
+  openTab,
+  help,
   unknown,
 }
+
+/// True for self-contained commands that do not expect trailing free-form text
+/// (so the recognizer can execute them immediately on partial speech).
+bool isInstantCommand(VoiceCommand command) => const {
+  VoiceCommand.startJourney,
+  VoiceCommand.pauseJourney,
+  VoiceCommand.resumeJourney,
+  VoiceCommand.stop,
+  VoiceCommand.where,
+  VoiceCommand.repeat,
+  VoiceCommand.remaining,
+  VoiceCommand.endCall,
+  VoiceCommand.cancelEmergency,
+  VoiceCommand.askCaregiver,
+  VoiceCommand.sosCaregiver,
+  VoiceCommand.connectGlass,
+  VoiceCommand.glassStatus,
+  VoiceCommand.toggleDemo,
+  VoiceCommand.testAudio,
+  VoiceCommand.openTab,
+  VoiceCommand.help,
+}.contains(command);
 
 class VoiceIntent {
   final VoiceCommand command;
@@ -30,7 +61,8 @@ class VoiceIntent {
   const VoiceIntent(this.command, [this.destination, this.recipient]);
 
   @override
-  String toString() => 'VoiceIntent($command, dest: $destination, rec: $recipient)';
+  String toString() =>
+      'VoiceIntent($command, dest: $destination, rec: $recipient)';
 }
 
 const _accents = {
@@ -151,7 +183,13 @@ VoiceIntent parseIntent(String raw) {
       keys.any((k) => RegExp('(^| )$k( |\$)').hasMatch(folded));
 
   // 1. Cancel Emergency Flow
-  if (has(['huy khan cap', 'dung khan cap', 'toi on', 'khong can giup', 'khong can nua'])) {
+  if (has([
+    'huy khan cap',
+    'dung khan cap',
+    'toi on',
+    'khong can giup',
+    'khong can nua',
+  ])) {
     return const VoiceIntent(VoiceCommand.cancelEmergency);
   }
 
@@ -169,19 +207,62 @@ VoiceIntent parseIntent(String raw) {
     return const VoiceIntent(VoiceCommand.endCall);
   }
 
-  // 3. Navigation Controls
-  if (has(['dung lai', 'ket thuc', 'huy hanh trinh', 'dung dan duong']) ||
+  // 3. Navigation & App Controls (hands-free button replacements)
+  if (has([
+    'tam dung chuyen di',
+    'tam dung dan duong',
+    'tam dung hanh trinh',
+    'tam dung',
+    'tam nghi',
+    'nghi mot chut',
+  ])) {
+    return const VoiceIntent(VoiceCommand.pauseJourney);
+  }
+  if (has([
+    'tiep tuc chuyen di',
+    'tiep tuc dan duong',
+    'tiep tuc hanh trinh',
+    'di tiep',
+    'tiep tuc',
+  ])) {
+    return const VoiceIntent(VoiceCommand.resumeJourney);
+  }
+  if (has([
+    'bat dau chuyen di',
+    'bat dau dan duong',
+    'bat dau hanh trinh',
+    'bat dau voi kinh',
+    'bat dau di',
+    'khoi hanh',
+    'xuat phat',
+    'di thoi',
+  ])) {
+    return const VoiceIntent(VoiceCommand.startJourney);
+  }
+  if (has([
+        'dung lai',
+        'ket thuc',
+        'huy hanh trinh',
+        'dung dan duong',
+        'dung chuyen di',
+      ]) ||
       const {'dung', 'dung di', 'huy', 'thoi'}.contains(folded)) {
     return const VoiceIntent(VoiceCommand.stop);
   }
-  if (has(['toi dang o dau', 'day la dau', 'vi tri cua toi'])) {
+  if (has(['toi dang o dau', 'day la dau', 'vi tri cua toi', 'dang o dau'])) {
     return const VoiceIntent(VoiceCommand.where);
   }
-  if (has(['lap lai', 'noi lai', 'nhac lai'])) {
+  if (has(['lap lai', 'noi lai', 'nhac lai', 'doc lai'])) {
     return const VoiceIntent(VoiceCommand.repeat);
   }
 
-  if (has(['con bao xa', 'bao xa nua', 'khoang cach con lai'])) {
+  if (has([
+    'con bao xa',
+    'bao xa nua',
+    'khoang cach con lai',
+    'con bao nhieu met',
+    'bao lau nua',
+  ])) {
     return const VoiceIntent(VoiceCommand.remaining);
   }
 
@@ -204,6 +285,62 @@ VoiceIntent parseIntent(String raw) {
     'sos nguoi than',
   ])) {
     return const VoiceIntent(VoiceCommand.sosCaregiver);
+  }
+
+  if (has([
+    'ket noi kinh',
+    'noi kinh',
+    'ket noi lai kinh',
+    'bat ket noi kinh',
+  ])) {
+    return const VoiceIntent(VoiceCommand.connectGlass);
+  }
+
+  if (has([
+    'kiem tra kinh',
+    'trang thai kinh',
+    'pin kinh',
+    'nhiet do kinh',
+    'kinh on khong',
+    'kinh con bao nhieu pin',
+  ])) {
+    return const VoiceIntent(VoiceCommand.glassStatus);
+  }
+
+  if (has(['bat mo phong', 'tat mo phong', 'che do mo phong'])) {
+    final mode = folded.contains('tat')
+        ? 'off'
+        : folded.contains('bat')
+        ? 'on'
+        : 'toggle';
+    return VoiceIntent(VoiceCommand.toggleDemo, mode);
+  }
+
+  if (has(['kiem tra am thanh', 'thu am thanh', 'thu loa', 'thu tai nghe'])) {
+    return const VoiceIntent(VoiceCommand.testAudio);
+  }
+
+  if (has(['mo dan duong', 'trang dan duong', 've dan duong'])) {
+    return const VoiceIntent(VoiceCommand.openTab, 'nav');
+  }
+  if (has(['mo kinh', 'trang kinh', 'man hinh kinh'])) {
+    return const VoiceIntent(VoiceCommand.openTab, 'glass');
+  }
+  if (has(['mo nhat ky', 'trang nhat ky', 'xem nhat ky'])) {
+    return const VoiceIntent(VoiceCommand.openTab, 'logs');
+  }
+  if (has(['mo cai dat', 'trang cai dat'])) {
+    return const VoiceIntent(VoiceCommand.openTab, 'settings');
+  }
+
+  if (has([
+    'huong dan',
+    'tro giup',
+    'co nhung lenh nao',
+    'noi duoc nhung gi',
+    'lenh giong noi',
+  ])) {
+    return const VoiceIntent(VoiceCommand.help);
   }
 
   // Strip leading wake/filler words to parse clean command
@@ -441,7 +578,7 @@ String? wakeCommand(String raw) {
       .split(RegExp(r'\s+'));
   final text = words.map(fold).join(' ');
   final match = RegExp(
-    r'^(?:(?:hey|hay|hei) (?:aurelia|aurealia|auralia|au re lia|o re lia)|(?:aurelia|aurealia|auralia|au re lia|o re lia) oi)( |$)',
+    r'^(?:(?:hey|hay|hei|oi|e|alo) (?:aurelia|aurealia|auralia|au re lia|o re lia)|(?:aurelia|aurealia|auralia|au re lia|o re lia|tro ly) oi)( |$)',
   ).firstMatch(text);
   if (match == null) return null;
   return words.skip(match.group(0)!.trim().split(' ').length).join(' ');

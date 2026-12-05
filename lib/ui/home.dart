@@ -151,6 +151,9 @@ class _HomeState extends State<Home>
     s.listenReply = _listenOnce;
     s.cancelReply = _cancelReply;
     s.requestVoiceCommand = _hardwareCommand;
+    s.onSwitchTab = (i) {
+      if (mounted) setState(() => tab = i);
+    };
     _lastJourney = s.journey;
     _hardwareVoice.setMethodCallHandler(_nativeVoiceEvent);
     _tabCtrl = AnimationController(vsync: this, duration: 200.ms);
@@ -172,6 +175,7 @@ class _HomeState extends State<Home>
   void dispose() {
     s.removeListener(_onNavigationChanged);
     s.requestVoiceCommand = null;
+    s.onSwitchTab = null;
     if (_android) {
       unawaited(
         _hardwareVoice
@@ -187,6 +191,7 @@ class _HomeState extends State<Home>
     _finishReply(null);
     WidgetsBinding.instance.removeObserver(this);
     _recognitionEnd?.cancel();
+    _instantDeliver?.cancel();
     _listenSession++;
     _completeRecognition = null;
     search.dispose();
@@ -233,6 +238,7 @@ class _HomeState extends State<Home>
     _listenSession++;
     _completeRecognition = null;
     _recognitionEnd?.cancel();
+    _instantDeliver?.cancel();
     speech.cancel();
     s.commandMicOpen = false;
     _syncNativeVoice();
@@ -328,6 +334,7 @@ class _HomeState extends State<Home>
   bool _foreground = true;
   int _listenSession = 0;
   Timer? _recognitionEnd;
+  Timer? _instantDeliver;
   void Function()? _completeRecognition;
   String partial = '';
 
@@ -336,6 +343,7 @@ class _HomeState extends State<Home>
     _foreground = state == AppLifecycleState.resumed;
     if (!_foreground) {
       _recognitionEnd?.cancel();
+      _instantDeliver?.cancel();
       _wakeRetry?.cancel();
       _closeMic();
     } else {
@@ -400,7 +408,7 @@ class _HomeState extends State<Home>
         listenOptions: SpeechListenOptions(
           localeId: 'vi_VN',
           listenFor: const Duration(seconds: 8),
-          pauseFor: const Duration(seconds: 2),
+          pauseFor: const Duration(milliseconds: 1200),
         ),
         onResult: (r) {
           if (!mounted || session != _listenSession || done.isCompleted) {
@@ -410,7 +418,19 @@ class _HomeState extends State<Home>
           if (r.recognizedWords.trim().isNotEmpty) {
             lastWords = r.recognizedWords.trim();
           }
-          if (r.finalResult) _completeRecognition?.call();
+          if (r.finalResult) {
+            _instantDeliver?.cancel();
+            _completeRecognition?.call();
+          } else if (lastWords.isNotEmpty &&
+              parseYesNo(lastWords) != YesNo.unclear) {
+            // Chốt nhanh câu trả lời có/không/hủy sau 300ms không cần chờ hết pauseFor.
+            _instantDeliver?.cancel();
+            _instantDeliver = Timer(const Duration(milliseconds: 300), () {
+              if (session == _listenSession && !done.isCompleted) {
+                _completeRecognition?.call();
+              }
+            });
+          }
         },
       );
     } catch (_) {
@@ -449,7 +469,7 @@ class _HomeState extends State<Home>
       // Keep this session's last partial and allow that final result to arrive.
       if (_completeRecognition != null) {
         _recognitionEnd?.cancel();
-        _recognitionEnd = Timer(const Duration(milliseconds: 2500), () {
+        _recognitionEnd = Timer(const Duration(milliseconds: 600), () {
           _completeRecognition?.call();
         });
       }
@@ -526,8 +546,8 @@ class _HomeState extends State<Home>
         await s.cancelSpeech();
         await s.say(
           s.active || s.offRoute || s.journey == JourneyState.paused
-              ? 'Mời bạn nói lệnh: nhắc lại, dừng dẫn đường, hoặc còn bao xa.'
-              : 'Aurelia đang nghe. Mời bạn nói điểm đến.',
+              ? 'Mời bạn nói lệnh.'
+              : 'Aurelia đang nghe. Mời bạn nói.',
         );
       }
       if (!mounted ||
@@ -559,6 +579,7 @@ class _HomeState extends State<Home>
         delivered = true;
         _completeRecognition = null;
         _recognitionEnd?.cancel();
+        _instantDeliver?.cancel();
         _handlingVoice = true;
         setState(() => listening = false);
         try {
@@ -605,7 +626,7 @@ class _HomeState extends State<Home>
           localeId: 'vi_VN',
           partialResults: true,
           listenFor: const Duration(seconds: 20),
-          pauseFor: const Duration(seconds: 3),
+          pauseFor: const Duration(milliseconds: 1400),
         ),
         onResult: (r) {
           if (!mounted ||
@@ -620,7 +641,24 @@ class _HomeState extends State<Home>
           }
           // A complete wake phrase may be available only as partial text.
           if (r.finalResult || (wake && wakeCommand(lastWords) == '')) {
+            _instantDeliver?.cancel();
             unawaited(deliver());
+            return;
+          }
+          // Tối ưu "nói phát ăn ngay": lệnh hành động độc lập (bắt đầu chuyến đi,
+          // tạm dừng, tiếp tục, nhắc lại, kiểm tra kính...) chốt ngay sau 350ms ổn định.
+          final candidate = wake ? wakeCommand(lastWords) : lastWords;
+          if (candidate != null &&
+              candidate.isNotEmpty &&
+              isInstantCommand(parseIntent(candidate).command)) {
+            _instantDeliver?.cancel();
+            _instantDeliver = Timer(const Duration(milliseconds: 350), () {
+              if (mounted && session == _listenSession && !delivered) {
+                unawaited(deliver());
+              }
+            });
+          } else {
+            _instantDeliver?.cancel();
           }
         },
       );
@@ -809,6 +847,10 @@ class _HomeState extends State<Home>
                   child: _ListeningOverlay(
                     text: partial,
                     onCancel: () => listen(),
+                    onQuickCommand: (cmd) {
+                      _closeMic();
+                      unawaited(s.voiceGo(cmd));
+                    },
                   ),
                 ),
             ],
@@ -893,6 +935,7 @@ class _HomeState extends State<Home>
                 map: map,
                 onSearch: findPlaces,
                 onListen: listen,
+                onSos: sos,
                 onSelect: select,
                 onFavorite: favorite,
                 results: results,
@@ -980,30 +1023,34 @@ class _HomeState extends State<Home>
                 ),
               ),
               child: NavigationBar(
+                height: 76,
                 selectedIndex: tab,
-                onDestinationSelected: (i) => setState(() => tab = i),
+                onDestinationSelected: (i) {
+                  HapticFeedback.selectionClick();
+                  setState(() => tab = i);
+                },
                 backgroundColor: Colors.transparent,
                 surfaceTintColor: Colors.transparent,
                 elevation: 0,
                 destinations: const [
                   NavigationDestination(
-                    icon: Icon(Icons.explore_outlined),
-                    selectedIcon: Icon(Icons.explore_rounded),
+                    icon: Icon(Icons.explore_outlined, size: 26),
+                    selectedIcon: Icon(Icons.explore_rounded, size: 28),
                     label: 'Dẫn đường',
                   ),
                   NavigationDestination(
-                    icon: Icon(Icons.visibility_outlined),
-                    selectedIcon: Icon(Icons.visibility_rounded),
+                    icon: Icon(Icons.visibility_outlined, size: 26),
+                    selectedIcon: Icon(Icons.visibility_rounded, size: 28),
                     label: 'Kính',
                   ),
                   NavigationDestination(
-                    icon: Icon(Icons.receipt_long_outlined),
-                    selectedIcon: Icon(Icons.receipt_long_rounded),
+                    icon: Icon(Icons.receipt_long_outlined, size: 26),
+                    selectedIcon: Icon(Icons.receipt_long_rounded, size: 28),
                     label: 'Nhật ký',
                   ),
                   NavigationDestination(
-                    icon: Icon(Icons.tune_outlined),
-                    selectedIcon: Icon(Icons.tune_rounded),
+                    icon: Icon(Icons.tune_outlined, size: 26),
+                    selectedIcon: Icon(Icons.tune_rounded, size: 28),
                     label: 'Cài đặt',
                   ),
                 ],
@@ -1020,7 +1067,7 @@ class _HomeState extends State<Home>
 class _NavigatePage extends StatelessWidget {
   final AppState state;
   final MapController map;
-  final VoidCallback onSearch, onListen, onFavorite, onDevice;
+  final VoidCallback onSearch, onListen, onSos, onFavorite, onDevice;
   final void Function(Place) onSelect;
   final List<Place> results;
   final bool searching, listening;
@@ -1031,6 +1078,7 @@ class _NavigatePage extends StatelessWidget {
     required this.map,
     required this.onSearch,
     required this.onListen,
+    required this.onSos,
     required this.onFavorite,
     required this.onDevice,
     required this.onSelect,
@@ -1053,7 +1101,15 @@ class _NavigatePage extends StatelessWidget {
           demo: s.demo,
           onDevice: onDevice,
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 16),
+        // ── Bảng điều khiển chữ to, tương phản cao dành riêng cho người khiếm thị
+        _BlindQuickDeck(
+          state: s,
+          listening: listening,
+          onListen: onListen,
+          onSos: onSos,
+        ),
+        const SizedBox(height: 22),
         // ── Destination search
         const _SectionLabel('Bạn muốn đến đâu?'),
         const SizedBox(height: 10),
@@ -1124,6 +1180,258 @@ class _NavigatePage extends StatelessWidget {
         // ── Compass + speed row (while navigating)
         if (s.active || s.offRoute) _CompassRow(state: s),
       ],
+    );
+  }
+}
+
+class _BlindQuickDeck extends StatelessWidget {
+  final AppState state;
+  final bool listening;
+  final VoidCallback onListen;
+  final VoidCallback onSos;
+
+  const _BlindQuickDeck({
+    required this.state,
+    required this.listening,
+    required this.onListen,
+    required this.onSos,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final s = state;
+    final primaryJourneyLabel = s.active
+        ? 'Tạm dừng'
+        : s.journey == JourneyState.paused
+        ? 'Tiếp tục đi'
+        : 'Bắt đầu chuyến đi';
+    final primaryJourneyIcon = s.active
+        ? Icons.pause_circle_filled_rounded
+        : Icons.play_circle_fill_rounded;
+    final primaryJourneyColor = s.active ? kWarning : kAccent;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          button: true,
+          label: listening ? 'Đang nghe lệnh giọng nói. Chạm để dừng.' : 'Nói lệnh ngay với Aurelia. Bạn có thể nói tên điểm đến, bắt đầu chuyến đi, tạm dừng, kiểm tra kính hoặc cứu tôi.',
+          child: Material(
+            color: listening ? kDanger : kAccent,
+            borderRadius: BorderRadius.circular(24),
+            child: InkWell(
+              key: const Key('blind_hero_mic'),
+              borderRadius: BorderRadius.circular(24),
+              onTap: () {
+                HapticFeedback.heavyImpact();
+                onListen();
+              },
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 96),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 18,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color:
+                            (listening ? Colors.white : const Color(0xFF001A14))
+                                .withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        listening
+                            ? Icons.graphic_eq_rounded
+                            : Icons.mic_rounded,
+                        size: 32,
+                        color: listening
+                            ? Colors.white
+                            : const Color(0xFF001A14),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            listening
+                                ? 'ĐANG NGHE — CHẠM ĐỂ DỪNG'
+                                : 'NÓI LỆNH NGAY (AURELIA)',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: listening
+                                  ? Colors.white
+                                  : const Color(0xFF001A14),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Nói: “Bắt đầu chuyến đi”, “Đưa tôi đến…”, “Kiểm tra kính”',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color:
+                                  (listening
+                                          ? Colors.white
+                                          : const Color(0xFF001A14))
+                                      .withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _BlindBigTile(
+                key: const Key('blind_quick_journey'),
+                icon: primaryJourneyIcon,
+                label: primaryJourneyLabel,
+                accent: primaryJourneyColor,
+                onTap: () {
+                  HapticFeedback.heavyImpact();
+                  if (s.active) {
+                    unawaited(s.voiceGo('tạm dừng'));
+                  } else if (s.journey == JourneyState.paused) {
+                    unawaited(s.voiceGo('tiếp tục'));
+                  } else {
+                    unawaited(s.voiceGo('bắt đầu chuyến đi'));
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _BlindBigTile(
+                key: const Key('blind_quick_status'),
+                icon: s.active || s.offRoute
+                    ? Icons.volume_up_rounded
+                    : Icons.visibility_rounded,
+                label: s.active || s.offRoute
+                    ? 'Nhắc lại chỉ dẫn'
+                    : 'Kiểm tra kính',
+                accent: kAccent2,
+                onTap: () {
+                  HapticFeedback.mediumImpact();
+                  unawaited(
+                    s.voiceGo(
+                      s.active || s.offRoute ? 'nhắc lại' : 'kiểm tra kính',
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _BlindBigTile(
+                key: const Key('blind_quick_caregiver'),
+                icon: Icons.photo_camera_front_rounded,
+                label: 'Hỏi Người thân',
+                accent: const Color(0xFF38BDF8),
+                onTap: () {
+                  HapticFeedback.mediumImpact();
+                  unawaited(s.perform(() => s.askCaregiverWithSnapshot()));
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _BlindBigTile(
+                key: const Key('blind_quick_sos'),
+                icon: Icons.sos_rounded,
+                label: 'SOS Khẩn cấp',
+                accent: kDanger,
+                filled: true,
+                onTap: () {
+                  HapticFeedback.heavyImpact();
+                  onSos();
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _BlindBigTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color accent;
+  final bool filled;
+  final VoidCallback onTap;
+
+  const _BlindBigTile({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.accent,
+    required this.onTap,
+    this.filled = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = filled ? accent.withValues(alpha: 0.22) : kSurface;
+    return Semantics(
+      button: true,
+      label: label,
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 74),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: accent.withValues(alpha: filled ? 0.85 : 0.45),
+                width: 1.6,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(icon, color: accent, size: 28),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: kText,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1832,6 +2140,12 @@ class _ActionButtons extends StatelessWidget {
   const _ActionButtons({required this.state});
   AppState get s => state;
 
+  static final _largeBtn = FilledButton.styleFrom(
+    minimumSize: const Size.fromHeight(58),
+    textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+  );
+
   @override
   Widget build(BuildContext context) {
     final isActiveOrPaused = s.active || s.journey == JourneyState.paused;
@@ -1842,6 +2156,7 @@ class _ActionButtons extends StatelessWidget {
             s.journey != JourneyState.paused &&
             s.journey != JourneyState.arrived)
           FilledButton.icon(
+            style: _largeBtn,
             onPressed: s.busy || s.destination == null
                 ? null
                 : () => s.perform(s.plan),
@@ -1867,6 +2182,7 @@ class _ActionButtons extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: FilledButton.icon(
+              style: _largeBtn,
               onPressed: s.busy ? null : () => s.perform(s.start),
               icon: const Icon(Icons.navigation_rounded),
               label: Text(
@@ -1881,18 +2197,32 @@ class _ActionButtons extends StatelessWidget {
             onPressed: () => s.perform(s.pause),
             icon: const Icon(Icons.pause_rounded),
             label: const Text('Tạm dừng'),
-            style: FilledButton.styleFrom(
-              backgroundColor: kWarning,
-              foregroundColor: Colors.black,
+            style: _largeBtn.copyWith(
+              backgroundColor: const WidgetStatePropertyAll(kWarning),
+              foregroundColor: const WidgetStatePropertyAll(Colors.black),
             ),
           ),
         if (isActiveOrPaused || s.journey == JourneyState.arrived)
-          TextButton.icon(
-            onPressed: () => s.perform(s.stop),
-            icon: const Icon(Icons.stop_rounded, color: kDanger),
-            label: const Text(
-              'Kết thúc hành trình',
-              style: TextStyle(color: kDanger),
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(54),
+                side: const BorderSide(color: kDanger, width: 1.5),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+              onPressed: () => s.perform(s.stop),
+              icon: const Icon(Icons.stop_rounded, color: kDanger),
+              label: const Text(
+                'Kết thúc hành trình',
+                style: TextStyle(
+                  color: kDanger,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
           ),
       ],
@@ -3066,7 +3396,20 @@ class _SliderRow extends StatelessWidget {
 class _ListeningOverlay extends StatelessWidget {
   final String text;
   final VoidCallback onCancel;
-  const _ListeningOverlay({required this.text, required this.onCancel});
+  final void Function(String command)? onQuickCommand;
+  const _ListeningOverlay({
+    required this.text,
+    required this.onCancel,
+    this.onQuickCommand,
+  });
+
+  static const _quickHints = [
+    'Bắt đầu chuyến đi',
+    'Tạm dừng',
+    'Nhắc lại',
+    'Kiểm tra kính',
+    'Hỏi người thân',
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -3176,10 +3519,39 @@ class _ListeningOverlay extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 36),
+                  const SizedBox(height: 22),
+                  if (onQuickCommand != null)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: _quickHints
+                          .map(
+                            (cmd) => ActionChip(
+                              backgroundColor: kSurface,
+                              side: BorderSide(
+                                color: kAccent.withValues(alpha: .45),
+                              ),
+                              label: Text(
+                                cmd,
+                                style: const TextStyle(
+                                  color: kText,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              onPressed: () {
+                                HapticFeedback.mediumImpact();
+                                onQuickCommand!(cmd);
+                              },
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  const SizedBox(height: 24),
                   const Text(
-                    'Chạm để huỷ',
-                    style: TextStyle(color: kTextSub, fontSize: 13),
+                    'Chạm nền để huỷ',
+                    style: TextStyle(color: kTextSub, fontSize: 14),
                   ),
                 ],
               ),

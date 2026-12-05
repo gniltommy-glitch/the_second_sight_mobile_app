@@ -191,6 +191,7 @@ class AppState extends ChangeNotifier {
   bool loaded = false, busy = false, demo = false, vibration = true;
   bool syncing = false, syncPending = false;
   String? error, notice, hazard;
+  void Function(int tabIndex)? onSwitchTab;
 
   // Cấp độ 1: Vật cản nhỏ / Điểm mù trên vỉa hè (Né cục bộ sang trái/phải, KHÔNG gọi GraphHopper)
   String? localAvoidanceMessage, localAvoidanceDirection;
@@ -913,6 +914,9 @@ class AppState extends ChangeNotifier {
     if (!navigationVoiceActive || piAudioBlocked || text.trim().isEmpty) return;
     final command = parseIntent(text).command;
     if (!{
+      VoiceCommand.startJourney,
+      VoiceCommand.pauseJourney,
+      VoiceCommand.resumeJourney,
       VoiceCommand.stop,
       VoiceCommand.repeat,
       VoiceCommand.remaining,
@@ -923,9 +927,11 @@ class AppState extends ChangeNotifier {
       VoiceCommand.endCall,
       VoiceCommand.askCaregiver,
       VoiceCommand.sosCaregiver,
+      VoiceCommand.glassStatus,
+      VoiceCommand.help,
     }.contains(command)) {
       await say(
-        'Mình chưa hiểu lệnh. Hãy nói nhắc lại, dừng dẫn đường, gọi người thân hoặc chia sẻ vị trí.',
+        'Mình chưa hiểu lệnh. Hãy nói bắt đầu chuyến đi, tạm dừng, tiếp tục, nhắc lại, dừng dẫn đường, kiểm tra kính hoặc gọi người thân.',
       );
       return;
     }
@@ -964,6 +970,160 @@ class AppState extends ChangeNotifier {
       case VoiceCommand.endCall:
         await say('Đã kết thúc cuộc gọi.');
         log('call_ended', 'Kết thúc cuộc gọi qua khẩu lệnh Aurelia.');
+        return;
+      case VoiceCommand.startJourney:
+        if (active) {
+          await say('Hành trình đang dẫn đường rồi.');
+          return;
+        }
+        if (journey == JourneyState.paused) {
+          try {
+            await start();
+            await say('Tiếp tục dẫn đường.');
+          } catch (e) {
+            final msg = e.toString().replaceFirst('Exception: ', '');
+            error = msg;
+            notifyListeners();
+            await say(msg, urgent: true);
+          }
+          return;
+        }
+        try {
+          if (route == null && destination != null) {
+            await say('Đang lấy tuyến đi bộ đến ${destination!.name}.');
+            await plan();
+          }
+          if (route == null && !demo) {
+            await say(
+              'Chưa có điểm đến. Hãy nói tên địa chỉ bạn muốn đến trước khi bắt đầu chuyến đi.',
+            );
+            return;
+          }
+          await start();
+          final r = route;
+          await say(
+            r == null
+                ? 'Đã bắt đầu dẫn đường.'
+                : 'Bắt đầu dẫn đường đến ${r.destination.name}, dài khoảng ${spokenDistance(r.distance)}.',
+          );
+          log('voice_start', 'Bắt đầu chuyến đi qua khẩu lệnh Aurelia.');
+        } catch (e) {
+          final msg = e.toString().replaceFirst('Exception: ', '');
+          error = msg;
+          notifyListeners();
+          await say(msg, urgent: true);
+        }
+        return;
+      case VoiceCommand.pauseJourney:
+        if (active || offRoute) {
+          await pause();
+          await say(
+            'Đã tạm dừng hành trình. Nói tiếp tục khi bạn muốn đi tiếp.',
+          );
+        } else {
+          await say('Hiện không có hành trình đang chạy để tạm dừng.');
+        }
+        return;
+      case VoiceCommand.resumeJourney:
+        if (journey == JourneyState.paused) {
+          try {
+            await start();
+            await say('Tiếp tục dẫn đường.');
+          } catch (e) {
+            final msg = e.toString().replaceFirst('Exception: ', '');
+            error = msg;
+            notifyListeners();
+            await say(msg, urgent: true);
+          }
+        } else if (active) {
+          await say('Hành trình vẫn đang chạy.');
+        } else {
+          await say(
+            'Chưa có hành trình đang tạm dừng. Hãy nói bắt đầu chuyến đi.',
+          );
+        }
+        return;
+      case VoiceCommand.connectGlass:
+        if (demo) {
+          await say(
+            'Đang ở chế độ mô phỏng. Nói tắt mô phỏng trước khi kết nối kính thật.',
+          );
+          return;
+        }
+        if (link.connected) {
+          await say('Kính SecondSight đã kết nối sẵn sàng.');
+          return;
+        }
+        try {
+          await say('Đang kết nối tới kính SecondSight.');
+          await link.connect();
+          await say(
+            link.connected
+                ? 'Đã kết nối kính thành công.'
+                : 'Chưa kết nối được kính. Hãy kiểm tra Wi-Fi và nguồn kính.',
+          );
+        } catch (e) {
+          final msg = e.toString().replaceFirst('Exception: ', '');
+          error = msg;
+          notifyListeners();
+          await say(msg, urgent: true);
+        }
+        return;
+      case VoiceCommand.glassStatus:
+        if (!connected) {
+          await say('Kính chưa kết nối. Nói kết nối kính hoặc bật mô phỏng.');
+          return;
+        }
+        final batt = status['battery_percent'];
+        final temp = status['cpu_temp'];
+        final camOk = status['camera_ok'] == true;
+        final tofOk = status['lidar_ok'] == true;
+        final parts = <String>[
+          demo ? 'Đang ở chế độ mô phỏng.' : 'Kính đang kết nối.',
+          if (batt is num) 'Pin ${batt.round()} phần trăm.',
+          if (temp is num) 'Nhiệt độ Pi ${temp.round()} độ.',
+          'Camera ${camOk ? 'ổn định' : 'có lỗi'}, cảm biến khoảng cách ${tofOk ? 'ổn định' : 'có lỗi'}.',
+        ];
+        await say(parts.join(' '));
+        return;
+      case VoiceCommand.toggleDemo:
+        final next = intent.destination == 'on'
+            ? true
+            : intent.destination == 'off'
+            ? false
+            : !demo;
+        await setDemo(next);
+        await say(
+          next
+              ? 'Đã bật chế độ mô phỏng. Bạn có thể nói bắt đầu chuyến đi để chạy thử.'
+              : 'Đã tắt chế độ mô phỏng.',
+        );
+        return;
+      case VoiceCommand.testAudio:
+        await say('Âm thanh điện thoại hoạt động rõ ràng.');
+        if (!demo && link.connected) {
+          try {
+            await link.post('/audio/test', {});
+          } catch (_) {}
+        }
+        return;
+      case VoiceCommand.openTab:
+        final tabMap = {
+          'nav': (0, 'Dẫn đường'),
+          'glass': (1, 'Kính'),
+          'logs': (2, 'Nhật ký'),
+          'settings': (3, 'Cài đặt'),
+        };
+        final target = tabMap[intent.destination];
+        if (target != null) {
+          onSwitchTab?.call(target.$1);
+          await say('Đã mở mục ${target.$2}.');
+        }
+        return;
+      case VoiceCommand.help:
+        await say(
+          'Bạn có thể nói: tên địa điểm để tìm đường, bắt đầu chuyến đi, tạm dừng, tiếp tục, dừng dẫn đường, nhắc lại, còn bao xa, kiểm tra kính, kết nối kính, hỏi người thân, hoặc cứu tôi.',
+        );
         return;
       case VoiceCommand.stop:
         if (emergencyPhase == EmergencyPhase.countdown ||

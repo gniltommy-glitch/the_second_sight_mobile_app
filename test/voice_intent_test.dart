@@ -72,7 +72,10 @@ void main() {
     expect(share3.command, VoiceCommand.shareLocation);
     expect(share3.recipient, 'tất cả');
 
-    expect(parseIntent('kết thúc cuộc gọi, Aurelia').command, VoiceCommand.endCall);
+    expect(
+      parseIntent('kết thúc cuộc gọi, Aurelia').command,
+      VoiceCommand.endCall,
+    );
     expect(parseIntent('kết thúc cuộc gọi').command, VoiceCommand.endCall);
     expect(parseIntent('dừng cuộc gọi').command, VoiceCommand.endCall);
     expect(parseIntent('hủy khẩn cấp').command, VoiceCommand.cancelEmergency);
@@ -84,4 +87,43 @@ void main() {
     expect(parseIntent('').command, VoiceCommand.unknown);
     expect(parseIntent('đến').command, VoiceCommand.unknown);
   });
+
+  test(
+    'hands-free button-replacement voice commands and instant detection',
+    () {
+      expect(
+        parseIntent('bắt đầu chuyến đi').command,
+        VoiceCommand.startJourney,
+      );
+      expect(
+        parseIntent('bắt đầu dẫn đường').command,
+        VoiceCommand.startJourney,
+      );
+      expect(parseIntent('khởi hành').command, VoiceCommand.startJourney);
+      expect(parseIntent('tạm dừng').command, VoiceCommand.pauseJourney);
+      expect(
+        parseIntent('tạm dừng chuyến đi').command,
+        VoiceCommand.pauseJourney,
+      );
+      expect(parseIntent('tiếp tục').command, VoiceCommand.resumeJourney);
+      expect(parseIntent('đi tiếp').command, VoiceCommand.resumeJourney);
+      expect(parseIntent('kết nối kính').command, VoiceCommand.connectGlass);
+      expect(parseIntent('kiểm tra kính').command, VoiceCommand.glassStatus);
+      expect(parseIntent('pin kính').command, VoiceCommand.glassStatus);
+      expect(parseIntent('bật mô phỏng').command, VoiceCommand.toggleDemo);
+      expect(parseIntent('bật mô phỏng').destination, 'on');
+      expect(parseIntent('tắt mô phỏng').destination, 'off');
+      expect(parseIntent('kiểm tra âm thanh').command, VoiceCommand.testAudio);
+      expect(parseIntent('mở cài đặt').command, VoiceCommand.openTab);
+      expect(parseIntent('mở cài đặt').destination, 'settings');
+      expect(parseIntent('mở kính').destination, 'glass');
+      expect(parseIntent('hướng dẫn').command, VoiceCommand.help);
+
+      expect(isInstantCommand(VoiceCommand.startJourney), isTrue);
+      expect(isInstantCommand(VoiceCommand.pauseJourney), isTrue);
+      expect(isInstantCommand(VoiceCommand.glassStatus), isTrue);
+      expect(isInstantCommand(VoiceCommand.go), isFalse);
+      expect(isInstantCommand(VoiceCommand.call), isFalse);
+    },
+  );
 }
